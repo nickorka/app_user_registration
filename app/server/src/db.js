@@ -12,7 +12,13 @@ const opts = {
   schema: 'USERS',
   clientSessionKeepAlive: true,
 };
-if (process.env.SNOWFLAKE_PRIVATE_KEY_PATH) {
+// Key-pair auth: PEM text in SNOWFLAKE_PRIVATE_KEY (multi-line in double quotes, or with literal \n),
+// or a file path in SNOWFLAKE_PRIVATE_KEY_PATH. Falls back to password auth.
+const inlineKey = process.env.SNOWFLAKE_PRIVATE_KEY?.trim();
+if (inlineKey) {
+  opts.authenticator = 'SNOWFLAKE_JWT';
+  opts.privateKey = inlineKey.replace(/\\n/g, '\n');
+} else if (process.env.SNOWFLAKE_PRIVATE_KEY_PATH) {
   opts.authenticator = 'SNOWFLAKE_JWT';
   opts.privateKey = fs.readFileSync(process.env.SNOWFLAKE_PRIVATE_KEY_PATH, 'utf8');
 } else {
