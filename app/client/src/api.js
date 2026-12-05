@@ -9,14 +9,10 @@ async function request(method, url, body) {
   return { ok: res.ok, status: res.status, data };
 }
 
+// All calls go to this app's own backend (server.js); it talks to the auth service.
 export const api = {
-  apps: () => request('GET', '/api/apps'),
-  session: (app) => request('GET', `/api/session?app=${encodeURIComponent(app)}`),
-  register: (body) => request('POST', '/api/register', body),
-  login: (body) => request('POST', '/api/login', body),
-  logout: (app, scope) => request('POST', '/api/logout', { app, scope }),
-  oidcProviders: () => request('GET', '/api/oidc/providers'),
-  oidcStartUrl: (provider, app) =>
-    `/api/oidc/${provider.toLowerCase()}/start?app=${encodeURIComponent(app)}&returnTo=${encodeURIComponent(window.location.origin + '/?app=' + app)}`,
-  mySessions: () => request('GET', '/api/my-sessions'),
+  me: () => request('GET', '/app/me'),
+  apps: () => request('GET', '/app/apps'),
+  logout: (scope) => request('POST', '/app/logout', { scope }),
+  loginUrl: () => `/app/login?returnTo=${encodeURIComponent(window.location.pathname)}`,
 };

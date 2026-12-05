@@ -6,10 +6,10 @@ import fs from 'node:fs';
 import { Issuer, generators } from 'openid-client';
 import { query, one } from './db.js';
 
-const PUBLIC_URL = (process.env.PUBLIC_URL ?? 'http://localhost:5173').replace(/\/$/, '');
+const PUBLIC_URL = (process.env.PUBLIC_URL || 'http://localhost:3001').replace(/\/$/, '');
 const STATE_COOKIE = 'oidc_state';
 // SameSite=None so the cookie survives Apple's cross-site form_post callback.
-const stateCookieOpts = { httpOnly: true, secure: true, sameSite: 'none', path: '/api/oidc', maxAge: 10 * 60 * 1000 };
+const stateCookieOpts = { httpOnly: true, secure: true, sameSite: 'none', path: '/api/oidc' }; // maxAge only when setting
 
 const issuers = new Map();
 const cfg = (code, k) => process.env[`OIDC_${code}_${k}`];
@@ -80,20 +80,6 @@ function issuerMatches(expected, iss, tid) {
   return Boolean(m && tid && norm(iss) === `${m[1]}/${tid}/v2.0`);
 }
 
-// Only redirect back to URLs under the application's BASE_URL (open-redirect protection).
-function safeReturnTo(appRow, returnTo) {
-  const fallback = `${appRow.BASE_URL ?? PUBLIC_URL}/?app=${encodeURIComponent(appRow.APP_CODE)}`;
-  if (!returnTo || !appRow.BASE_URL) return fallback;
-  try {
-    const base = new URL(appRow.BASE_URL);
-    const url = new URL(returnTo, base);
-    const basePath = base.pathname.replace(/\/?$/, '/');
-    return url.origin === base.origin && (url.pathname + '/').startsWith(basePath) ? url.href : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
 // Finds or creates the user for verified OIDC claims. Returns { userId, identityId, created } or { error }.
 async function resolveUser(providerCode, claims, displayName) {
   const sub = String(claims.sub);
@@ -151,7 +137,7 @@ async function resolveUser(providerCode, claims, displayName) {
   return { userId, identityId, created: !existing, linked: Boolean(existing) };
 }
 
-export function registerOidcRoutes(app, { h, getApp, audit, startBrowserSession, ensureAppSession }) {
+export function registerOidcRoutes(app, { h, validateAuthz, audit, startBrowserSession, setJustLoggedIn }) {
   app.get('/api/oidc/providers', h(async (_req, res) => {
     const rows = await query(
       `SELECT PROVIDER_CODE, NAME FROM APPS.USERS.IDENTITY_PROVIDERS WHERE PROVIDER_TYPE = 'OIDC' AND IS_ACTIVE ORDER BY NAME`
@@ -159,18 +145,19 @@ export function registerOidcRoutes(app, { h, getApp, audit, startBrowserSession,
     res.json(rows.filter((r) => isConfigured(r.PROVIDER_CODE)));
   }));
 
+  // Started from the login page with the original authorize params (client_id, redirect_uri, state).
   app.get('/api/oidc/:provider/start', h(async (req, res) => {
     const code = req.params.provider.toUpperCase();
     const provider = await getProvider(code);
-    const appRow = await getApp(req.query.app);
-    if (!provider || !isConfigured(code)) return res.status(404).json({ error: 'Provider not available' });
-    if (!appRow) return res.status(400).json({ error: 'Unknown or inactive application' });
+    if (!provider || !isConfigured(code)) return res.status(404).type('text').send('Provider not available');
+    const a = await validateAuthz(req.query);
+    if (a.error) return res.status(400).type('text').send(a.error);
 
     const state = generators.state();
     const nonce = generators.nonce();
     const usePkce = code !== 'APPLE'; // Apple does not support PKCE
     const verifier = usePkce ? generators.codeVerifier() : null;
-    res.cookie(STATE_COOKIE, JSON.stringify({ state, nonce, verifier, provider: code, app: appRow.APP_CODE, returnTo: req.query.returnTo ?? null }), stateCookieOpts);
+    res.cookie(STATE_COOKIE, JSON.stringify({ state, nonce, verifier, provider: code, authz: a.query }), { ...stateCookieOpts, maxAge: 10 * 60 * 1000 });
 
     if (code === 'FACEBOOK') {
       // Facebook's OIDC endpoint is implicit-only (Limited Login); web uses its OAuth code flow + Graph API.
@@ -203,11 +190,13 @@ export function registerOidcRoutes(app, { h, getApp, audit, startBrowserSession,
       saved = null;
     }
     res.clearCookie(STATE_COOKIE, stateCookieOpts);
-    const appRow = saved && (await getApp(saved.app));
+    // Re-validate the stored authorize params; errors go back to the login page, success to /authorize.
+    const a = saved?.authz ? await validateAuthz(Object.fromEntries(new URLSearchParams(saved.authz))) : null;
+    const appRow = a && !a.error ? a.appRow : null;
     const back = (params) => {
-      const url = new URL(appRow ? safeReturnTo(appRow, saved.returnTo) : PUBLIC_URL);
-      for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-      return res.redirect(url.href);
+      const qs = new URLSearchParams(appRow ? a.query : '');
+      for (const [k, v] of Object.entries(params)) qs.set(k, v);
+      return res.redirect(`/login?${qs}`);
     };
     if (!saved || saved.provider !== code || !appRow) return back({ error: 'INVALID_STATE' });
 
@@ -264,12 +253,12 @@ export function registerOidcRoutes(app, { h, getApp, audit, startBrowserSession,
     }
     await query(`UPDATE APPS.USERS.USERS SET LAST_LOGIN_AT = CURRENT_TIMESTAMP(), UPDATED_AT = CURRENT_TIMESTAMP() WHERE USER_ID = ?`, [r.userId]);
     const bsId = await startBrowserSession(req, res, r.userId, r.identityId);
+    setJustLoggedIn(res);
     await audit(req, r.created ? 'REGISTER' : 'LOGIN', {
       userId: r.userId, appId: appRow.APP_ID, browserSessionId: bsId, provider: code, details: r.linked ? { linked_identity: true } : null,
     });
-    const bs = await one(`SELECT * FROM APPS.USERS.V_ACTIVE_BROWSER_SESSIONS WHERE BROWSER_SESSION_ID = ?`, [bsId]);
-    const appSession = await ensureAppSession(bs, appRow);
-    return back(appSession ? { login: code } : { error: 'NO_APP_ACCESS' });
+    // /authorize checks app access, issues the app session and the code for the app.
+    return res.redirect(`/authorize?${a.query}`);
   });
 
   app.get('/api/oidc/:provider/callback', callback);

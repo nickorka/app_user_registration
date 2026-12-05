@@ -1,5 +1,5 @@
 {% set tables = ['APPLICATIONS', 'USERS', 'IDENTITY_PROVIDERS', 'USER_IDENTITIES', 'USER_PASSWORDS',
-                 'USER_APP_ACCESS', 'BROWSER_SESSIONS', 'APP_SESSIONS', 'AUTH_EVENTS'] %}
+                 'USER_APP_ACCESS', 'BROWSER_SESSIONS', 'APP_SESSIONS', 'AUTH_CODES', 'AUTH_EVENTS'] %}
 {% set views = ['V_ACTIVE_BROWSER_SESSIONS', 'V_USER_APP_SESSIONS'] %}
 
 -- Auth service: reads and writes users, identities and sessions.

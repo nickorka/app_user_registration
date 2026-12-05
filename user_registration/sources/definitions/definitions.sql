@@ -18,6 +18,8 @@ DEFINE TABLE APPS.USERS.APPLICATIONS (
         COMMENT 'FALSE disables login and SSO into this app without deleting data',
     CREATED_AT TIMESTAMP_LTZ NOT NULL DEFAULT CURRENT_TIMESTAMP(),
     UPDATED_AT TIMESTAMP_LTZ NOT NULL DEFAULT CURRENT_TIMESTAMP(),
+    CLIENT_SECRET_HASH VARCHAR(128)
+        COMMENT 'SHA-256 hex of the app backend secret used to call the auth service (/token, /introspect, /revoke). Raw secret is never stored; NULL means the app cannot exchange codes',
     CONSTRAINT PK_APPLICATIONS PRIMARY KEY (APP_ID),
     CONSTRAINT UQ_APPLICATIONS_CODE UNIQUE (APP_CODE)
 )
@@ -168,6 +170,27 @@ DEFINE TABLE APPS.USERS.APP_SESSIONS (
     CONSTRAINT FK_APP_SESSIONS_APP FOREIGN KEY (APP_ID) REFERENCES APPS.USERS.APPLICATIONS (APP_ID)
 )
 COMMENT = 'App-level sessions derived from a browser SSO session';
+
+-- One-time authorization codes handed to an app (via browser redirect) and exchanged by its backend for the app session.
+DEFINE TABLE APPS.USERS.AUTH_CODES (
+    CODE_HASH VARCHAR(128) NOT NULL
+        COMMENT 'SHA-256 hex of the random code (>=32 bytes) sent to the app redirect_uri; raw code is never stored',
+    APP_SESSION_ID VARCHAR(36) NOT NULL
+        COMMENT 'App session the code grants once exchanged',
+    APP_ID VARCHAR(36) NOT NULL
+        COMMENT 'Only this application (authenticated by CLIENT_SECRET_HASH) may exchange the code',
+    REDIRECT_URI VARCHAR(1000) NOT NULL
+        COMMENT 'redirect_uri of the authorize request; the exchange must send the same value',
+    CREATED_AT TIMESTAMP_LTZ NOT NULL DEFAULT CURRENT_TIMESTAMP(),
+    EXPIRES_AT TIMESTAMP_LTZ NOT NULL
+        COMMENT 'Short lifetime (e.g. +60s); expired codes are rejected',
+    USED_AT TIMESTAMP_LTZ
+        COMMENT 'Set atomically on exchange (UPDATE ... WHERE USED_AT IS NULL); non-NULL codes are rejected (single use)',
+    CONSTRAINT PK_AUTH_CODES PRIMARY KEY (CODE_HASH),
+    CONSTRAINT FK_AUTH_CODES_APP_SESSION FOREIGN KEY (APP_SESSION_ID) REFERENCES APPS.USERS.APP_SESSIONS (APP_SESSION_ID),
+    CONSTRAINT FK_AUTH_CODES_APP FOREIGN KEY (APP_ID) REFERENCES APPS.USERS.APPLICATIONS (APP_ID)
+)
+COMMENT = 'Single-use, short-lived authorization codes exchanged by app backends for APP_SESSIONS';
 
 -- Authentication audit trail.
 DEFINE TABLE APPS.USERS.AUTH_EVENTS (

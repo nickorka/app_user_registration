@@ -39,6 +39,7 @@ sources/definitions/
 | `USER_APP_ACCESS` | Which users may use which apps, with `APP_ROLE` |
 | `BROWSER_SESSIONS` | SSO session per browser + device: `SESSION_TOKEN_HASH`, `DEVICE_FINGERPRINT_HASH`, idle timeout, absolute expiry, revocation |
 | `APP_SESSIONS` | Per-app sessions issued under a browser session |
+| `AUTH_CODES` | Single-use, 60-second codes the auth service sends to an app's `redirect_uri`; the app backend exchanges them (authenticated by `APPLICATIONS.CLIENT_SECRET_HASH`) for the app session |
 | `AUTH_EVENTS` | Audit log (REGISTER, LOGIN, LOGIN_FAILED, SSO_REUSE, RELOGIN_REQUIRED, LOGOUT, REVOKE) |
 | `V_ACTIVE_BROWSER_SESSIONS` | Valid SSO sessions (not revoked, not expired, within idle timeout, user active) |
 | `V_USER_APP_SESSIONS` | Valid app sessions with user, app and app role |
@@ -48,6 +49,7 @@ USERS 1──* USER_IDENTITIES *──1 IDENTITY_PROVIDERS
   │  1──1 USER_PASSWORDS
   │  1──* USER_APP_ACCESS *──1 APPLICATIONS
   └─ 1──* BROWSER_SESSIONS 1──* APP_SESSIONS *──1 APPLICATIONS
+                                   1──* AUTH_CODES *──1 APPLICATIONS
 ```
 
 ## SSO flow (implemented by the auth service)
@@ -59,6 +61,8 @@ USERS 1──* USER_IDENTITIES *──1 IDENTITY_PROVIDERS
 2. **Open another app** – the app redirects to the auth service, which looks up
    `V_ACTIVE_BROWSER_SESSIONS` by `SESSION_TOKEN_HASH` **and** `DEVICE_FINGERPRINT_HASH`, checks
    `USER_APP_ACCESS`, inserts `APP_SESSIONS`, and updates `LAST_SEEN_AT`. No password prompt.
+   It then redirects back to the app (only under `APPLICATIONS.BASE_URL`) with a one-time code
+   (`AUTH_CODES`); the app backend exchanges the code server-to-server using its client secret.
 3. **Another browser or computer** – no cookie or a different fingerprint means no match, so the
    user must log in (`RELOGIN_REQUIRED` event).
 4. **Logout** – set `REVOKED_AT` on the browser session and its app sessions.
