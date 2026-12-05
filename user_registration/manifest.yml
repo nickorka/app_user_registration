@@ -1,0 +1,10 @@
+manifest_version: 2
+type: "dcm_project"
+
+default_target: "ORKAS_DBA"
+
+targets:
+  "ORKAS_DBA":
+    project_name: "APPS.PUBLIC.APP_USERS"
+    account_identifier: "EVOHOMA-LAB15936"
+    project_owner: "DBA"
